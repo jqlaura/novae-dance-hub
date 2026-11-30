@@ -274,6 +274,7 @@ canvas#rec { display: none; }
 
   <section class="step locked" id="step2">
     <h2><span class="n">2</span>Upload your practice video</h2>
+    <p class="hint" id="slowNote" hidden></p>
     <label class="filebtn">Choose video<input id="fileP" type="file" accept="video/*"></label>
     <span class="filemeta" id="metaP">No video yet</span>
     <button class="link" id="sampleOwn" type="button" hidden>Use a sample practice video</button>
@@ -447,7 +448,8 @@ const S = {
   assignments: [], assign: null, member: null, memberCache: {}, loadToken: 0,
   file: { p: null }, url: { p: null, f: null }, dur: { p: 0, f: 0 },
   audio: { p: null, f: null }, env: { p: null, f: null }, chr: { p: null, f: null }, ownError: false,
-  d: 0,             // member time = practice time + d
+  d: 0,             // member time = practice time + d (member time divided by rate in a slow week)
+  rate: 1, durF1: 0, // rate: speed of the member's video in the comparison (0.85 = 85%); durF1: its real length
   aligned: false, cand: null, candIdx: 0, lastAlign: null,
   crop: { z: 1, x: 0, y: 0 }, mirror: false, mirrorAnswered: false, videoReady: false, mirrorF: true,
   startAt: 0, layout: 'lr', swap: false, audioFrom: 'f',
@@ -618,10 +620,10 @@ async function decodeVideoAudio(file) {
   const err = new Error(errs.join('；')); err.details = errs; throw err;
 }
 
-async function toMono(audioBuf) {
-  const len = Math.ceil(audioBuf.duration * AN_SR);
+async function toMono(audioBuf, rate = 1) {          // rate < 1: played slower, so also lower (like a record)
+  const len = Math.ceil(audioBuf.duration / rate * AN_SR);
   const off = new OfflineAudioContext(1, len, AN_SR);
-  const s = off.createBufferSource(); s.buffer = audioBuf; s.connect(off.destination); s.start();
+  const s = off.createBufferSource(); s.buffer = audioBuf; s.playbackRate.value = rate; s.connect(off.destination); s.start();
   const r = await off.startRendering();
   return r.getChannelData(0);
 }
@@ -696,6 +698,34 @@ function chromaMatch(cp, cf, range) {            // best offsets d (member = pra
   for (const [score, L] of sc) { if (picks.every((p) => Math.abs(p.L - L) >= 1.5 * CH_FPS)) picks.push({ L, d: L / CH_FPS, score }); if (picks.length === 5) break; }
   return { cands: picks, ratio: picks.length > 1 && picks[1].score > 0 ? picks[0].score / picks[1].score : 9 };
 }
+// ---------- slow weeks (user 2026-11-29: HW6 and HW7 the kids record with the music at 85%) ----------
+// assignments.json: "slowWeeks": { "HW6": 0.85 }. The member's video is shown at that speed and every
+// time in the match (S.d, S.dur.f, starts()) is on the slowed clock: real member time = slowed time × rate.
+function weekSpeed() {
+  const m = S.assign && S.assign.slowWeeks, r = m ? +m[weekFolder()] : 1;
+  return r > 0.3 && r < 1 ? r : 1;
+}
+const pct = (r) => Math.round(r * 100) + '%';
+// The member's music features as if the song played at speed r. Most apps (YouTube's speed setting)
+// keep the pitch: the same notes and beats, just spread out in time. Some make it lower too (low):
+// then the notes change, so we slow the member's sound down the same way and read it again.
+async function slowFeatures(c, r, low) {
+  if (r === 1) return { env: c.env, chr: c.chr };
+  c.slow ||= {};
+  const key = r + (low ? ' low' : '');
+  if (c.slow[key]) return c.slow[key];
+  if (low) { const mono = await toMono(c.ab, r); return (c.slow[key] = { env: onsetEnvelope(mono), chr: chromaSeq(mono) }); }
+  const e = c.env, n = Math.floor((e.length - 1) / r), env = new Float32Array(n);
+  for (let j = 0; j < n; j++) { const x = j * r, i = Math.floor(x), f = x - i; env[j] = e[i] * (1 - f) + e[i + 1] * f; }
+  const F = c.chr.v, m = Math.floor((c.chr.frames - 1) / r), v = new Float32Array(m * 12);
+  for (let j = 0; j < m; j++) {
+    const x = j * r, i = Math.floor(x), f = x - i; let mean = 0, nn = 0;
+    for (let k = 0; k < 12; k++) { v[j * 12 + k] = F[i * 12 + k] * (1 - f) + F[(i + 1) * 12 + k] * f; mean += v[j * 12 + k]; }
+    mean /= 12; for (let k = 0; k < 12; k++) { v[j * 12 + k] -= mean; nn += v[j * 12 + k] ** 2; }
+    nn = Math.sqrt(nn) || 1; for (let k = 0; k < 12; k++) v[j * 12 + k] /= nn;
+  }
+  return (c.slow[r] = { env, chr: { frames: m, v } });
+}
 // The music match used everywhere: notes decide the place, beats the exact frame.
 function matchMusic(range) {
   const o = align(S.env.p, S.env.f, range);
@@ -719,7 +749,7 @@ function matchMusic(range) {
   }
   else { r = o; how = 'beats (notes too weak)'; }
   const others = c.cands.filter((x) => x !== pick).slice(0, 2).map((x) => refine(x.d).d);
-  return { d: r.d, score: r.score, cscore: pick ? pick.score : null, ratio: pick && !agree ? c.ratio : Math.max(o.ratio, agree ? c.ratio : 0),
+  return { d: r.d, score: r.score, cscore: pick ? pick.score : null, ctop: top.score, ratio: pick && !agree ? c.ratio : Math.max(o.ratio, agree ? c.ratio : 0),
     candidates: [r.d, ...others], how, notes: c.cands.slice(0, 3).map((x) => x.d.toFixed(1) + ':' + x.score.toFixed(2)).join(' ') };
 }
 // returns { d, ratio, candidates } with fancamTime = practiceTime + d
@@ -824,6 +854,8 @@ function chooseAssignment(id, quiet) {
   S.assign = S.assignments.find((a) => a.id === id) || null;
   S.member = null; resetMember();
   $('sampleOwn').hidden = !(S.assign && S.assign.demo);
+  const ws = weekSpeed(); $('slowNote').hidden = ws === 1;
+  $('slowNote').innerHTML = `<b>This week: record with the music at ${pct(ws)} speed.</b> Your comparison video will be at ${pct(ws)} too.`;
   renderMembers(); renderKids(); refreshSteps();
   // the same kid opens the page again: pick them (or last time's member) again
   const kid = hasKids() && S.assign.kids.find((k) => k.name === rememberedKid() && hasVideo(k));
@@ -971,7 +1003,7 @@ function resetMirrorQuestion() {
 
 // ---------- 4. member ----------
 function resetMember() {
-  S.env.f = null; S.chr.f = null; S.audio.f = null; S.dur.f = 0; S.aligned = false; S.cand = null; S.startAt = 0; S.startTouched = false;
+  S.env.f = null; S.chr.f = null; S.audio.f = null; S.dur.f = 0; S.durF1 = 0; S.rate = 1; S.aligned = false; S.cand = null; S.startAt = 0; S.startTouched = false;
   vid.f.removeAttribute('src'); vid.f.load();
   for (const sv of [$('startVid'), $('startVid2')]) { sv.removeAttribute('src'); sv.load(); sv._primed = false; }
   S.matchConfirmed = false; $('matchOk').hidden = true; $('matchBtns').hidden = false;
@@ -1036,7 +1068,7 @@ async function loadMemberVideo(m, again = '') {
     vid.f.src = c.url; $('startVid').src = c.url;
     await waitMeta(vid.f);
     if (token !== S.loadToken) return;
-    S.dur.f = Math.min(c.ab.duration, vid.f.duration || Infinity);
+    S.durF1 = S.dur.f = Math.min(c.ab.duration, vid.f.duration || Infinity); S.rate = 1;
     hint.textContent = `${again}${m.name}'s video is ready (${fmt(S.dur.f)}).`;
     setupStart(); refreshSteps();
     if (S.env.p && S.videoReady) runAlign();
@@ -1152,14 +1184,31 @@ function applyFix() {
 }
 
 // ---------- alignment ----------
-function runAlign() {
+async function runAlign() {
   // Look only near the start time the kid typed: from 15 s before it (videos often start a bit
   // before the part) to 8 s after (kids' times are rough). Outside that the music can't win,
   // however alike it sounds; repeated parts of a song are much further apart than this.
   if (S.partStart == null || !S.env.p || !S.env.f) return;
-  const T = S.partStart;
+  const T = S.partStart, m = S.member, ep = S.env.p, c = S.memberCache[m.video];
   status('busy', 'Matching the music…');
-  const r = matchMusic({ lo: T - 15, hi: T + 8 }) || { d: T, ratio: 1, candidates: [T], how: 'typed time', notes: '' };
+  // In a slow week try the week's speed (pitch kept, then lower pitch) and also full speed, in case a
+  // kid forgot to slow the music down: the way whose notes fit best wins (beats if notes are weak everywhere).
+  const ws = weekSpeed(), ways = ws < 1 && c ? [[ws, false], [ws, true], [1, false]] : [[1, false]];
+  const feats = [];
+  for (const [rate, low] of ways) feats.push(c ? await slowFeatures(c, rate, low) : { env: S.env.f, chr: S.chr.f });
+  if (S.member !== m || S.env.p !== ep || S.partStart !== T) return;        // something changed meanwhile
+  const notes = (x) => (x.ctop == null ? -1 : x.ctop);       // how well the notes fit at the best place
+  const better = (a, b) => (Math.max(notes(a), notes(b)) >= 0.2 ? notes(a) > notes(b) : a.score > b.score);
+  let r = null;
+  ways.forEach(([rate, low], i) => {
+    S.env.f = feats[i].env; S.chr.f = feats[i].chr;
+    const x = matchMusic({ lo: (T - 15) / rate, hi: (T + 8) / rate });
+    if (x) { x.rate = rate; x.low = low; x.feat = feats[i]; if (!r || better(x, r)) r = x; }
+  });
+  if (!r) r = { d: T / ws, rate: ws, ratio: 1, candidates: [T / ws], how: 'typed time', notes: '', feat: feats[0] };
+  S.rate = r.rate; S.env.f = r.feat.env; S.chr.f = r.feat.chr; delete r.feat;
+  if (r.low) r.how += ' (lower pitch)';
+  S.dur.f = S.durF1 / S.rate;
   S.lastAlign = r; S.cand = r.candidates; S.candIdx = 0;
   S.d = r.d; S.aligned = true; S.T = 0; S.manualMatch = false; S.fineShift = 0; S.shiftMade = 0; showShift(); S.matchConfirmed = false; $('matchOk').hidden = true; $('matchBtns').hidden = false;
   const sure = r.ratio >= 1.05;
@@ -1176,7 +1225,8 @@ function autoGenerate() {
 }
 function showAlignStatus(kind, main) {
   const c = coverage(), mine = Math.max(0, -S.d);
-  status(kind, main, `Your video at ${fmt(mine)} = ${S.member ? S.member.name + "'s" : "the member's"} video at ${fmt(c.from)}. Tap Generate comparison video.`);
+  const speed = S.rate < 1 ? ` Both at ${pct(S.rate)} speed.` : weekSpeed() < 1 ? ' Your music sounds like full speed, so this comparison is at full speed.' : '';
+  status(kind, main, `Your video at ${fmt(mine)} = ${S.member ? S.member.name + "'s" : "the member's"} video at ${fmt(c.from * S.rate)}.${speed} Tap Generate comparison video.`);
   $('nextCand').hidden = true;          // no live preview any more: we build the video exactly
   if (S.cand) $('nextCand').textContent = `Try another match (${S.candIdx + 1}/${S.cand.length})`;
 }
@@ -1197,7 +1247,7 @@ function recompute() {
 }
 function seekAll(T) {
   S.T = T; const s = starts();
-  for (const k of ['p', 'f']) { try { vid[k].currentTime = Math.min(s[k] + T, (vid[k].duration || 1e9) - 0.05); } catch (e) {} }
+  for (const k of ['p', 'f']) { try { vid[k].currentTime = Math.min((s[k] + T) * (k === 'f' ? S.rate : 1), (vid[k].duration || 1e9) - 0.05); } catch (e) {} }
   updateTime();
 }
 let scrubbing = false;
@@ -1340,7 +1390,7 @@ function drawPane(k, box, src) {      // src: a decoded frame {img, w, h, rot}; 
     g.drawImage(img, -iw * sc / 2, -ih * sc / 2, iw * sc, ih * sc);
     g.restore();
   }
-  const label = k === 'p' ? 'You' : (S.member ? S.member.name : 'Member');
+  const label = k === 'p' ? 'You' : (S.member ? S.member.name : 'Member') + (S.rate < 1 ? ' · ' + pct(S.rate) : '');
   g.font = '700 26px ' + getComputedStyle(document.body).fontFamily;
   const tw = g.measureText(label).width;
   g.fillStyle = k === 'p' ? '#ffffff' : '#b49cf2';
@@ -1612,17 +1662,20 @@ async function exportExact(onProgress) {
   if (!memberBlob) throw new Error('member video not loaded');
   const [tp, tf] = await Promise.all([openTracks(S.file.p), openTracks(memberBlob)]);
   const vp = tp.find((t) => t.type === 'vide'), vf = tf.find((t) => t.type === 'vide');
-  const af = tf.find((t) => t.type === 'soun' && t.codec === 'mp4a');
-  if (!af) throw new Error("member video's sound isn't AAC");
-  const ai = aacInfo(af);
-  // start exactly on one of the member's sound frames, so the copied music lines up to the sample
-  const s = starts(); let a0 = 0; while (a0 < af.n && af.pts[a0] < s.f - 1e-6) a0++;
-  const shift = a0 < af.n ? af.pts[a0] - s.f : 0;
-  const sp = s.p + shift, sf = s.f + shift, L = S.L - shift;
+  // The music is copied untouched: the member's at full speed. Slowed (85%), the member's sound can't be
+  // copied, so the kid's own sound is used: that is the slowed music they danced to.
+  const R = S.rate || 1, kidSound = R !== 1;
+  const af = (kidSound ? tp : tf).find((t) => t.type === 'soun' && t.codec === 'mp4a');
+  if (!af) throw new Error(kidSound ? "your video's sound isn't AAC, so we can't make the slowed video" : "member video's sound isn't AAC");
+  const ai = aacInfo(af), aBlob = kidSound ? S.file.p : memberBlob;
+  // start exactly on one of the copied sound's frames, so the music lines up to the sample
+  const s = starts(), aAt = kidSound ? s.p : s.f; let a0 = 0; while (a0 < af.n && af.pts[a0] < aAt - 1e-6) a0++;
+  const shift = a0 < af.n ? af.pts[a0] - aAt : 0;
+  const sp = s.p + shift, sf = s.f + shift, L = S.L - shift;     // sf is on the slowed clock
   const N = Math.max(1, Math.floor(L * FPS));
-  let a1 = a0; while (a1 < af.n && af.pts[a1] < sf + N / FPS - 1e-6) a1++;
+  let a1 = a0; while (a1 < af.n && af.pts[a1] < aAt + shift + N / FPS - 1e-6) a1++;
   const audio = [];
-  for (let i = a0; i < a1; i++) audio.push(new Uint8Array(await memberBlob.slice(af.offs[i], af.offs[i] + af.sizes[i]).arrayBuffer()));
+  for (let i = a0; i < a1; i++) audio.push(new Uint8Array(await aBlob.slice(af.offs[i], af.offs[i] + af.sizes[i]).arrayBuffer()));
   const src = {};
   const [W, H] = canvasSize(); cv.width = W; cv.height = H;
   const video = []; let avcC = null, encErr = null;
@@ -1632,12 +1685,12 @@ async function exportExact(onProgress) {
   });
   try {
     src.p = await openSource(S.file.p, S.url.p, vp, sp, 'your video');
-    src.f = await openSource(memberBlob, S.url.f, vf, sf, 'member video');
+    src.f = await openSource(memberBlob, S.url.f, vf, sf * R, 'member video');
     S.exportHow = src.p.how + ' + ' + src.f.how;
     enc.configure(await pickEncoder(W, H));
     for (let i = 0; i < N; i++) {
       if (encErr) throw encErr;
-      const [fp, ff] = await Promise.all([src.p.frameAt(sp + i / FPS), src.f.frameAt(sf + i / FPS)]);
+      const [fp, ff] = await Promise.all([src.p.frameAt(sp + i / FPS), src.f.frameAt((sf + i / FPS) * R)]);
       drawFrame({ p: fp, f: ff });
       const frame = new VideoFrame(cv, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
       enc.encode(frame, { keyFrame: i % (2 * FPS) === 0 }); frame.close();
@@ -1682,6 +1735,7 @@ function showOriginalOnly() {
 }
 // old way (records live playback): only for browsers without WebCodecs
 async function startExportLive() {
+  if (S.rate !== 1) { status('err', "This phone can't make the slowed video", "Update your phone, or submit your original video instead."); $('origInstead').hidden = false; return; }
   const mime = pickMime();
   if (!mime || !cv.captureStream) { status('err', "This browser can't create videos", "Open this page in your phone's Safari or Chrome."); return; }
   stopPlayback();
@@ -1733,7 +1787,7 @@ function onRecorded() {
   $('exporting').hidden = true; $('result').hidden = false; $('saveNote').textContent = ''; $('submitNote').textContent = '';
   S.submitted = false; $('submitBtn').textContent = 'Submit'; $('upProg').hidden = true; $('exportBtn').hidden = true;
   $('submitForm').hidden = true; $('finalNote').hidden = true; pressSeg('finalChoice', () => false);
-  $('reviewHint').textContent = `Watch it closely next to ${S.member ? S.member.name : 'your member'}. Look for moves, angles and timing you want to fix.`;
+  $('reviewHint').textContent = `Watch it closely next to ${S.member ? S.member.name : 'your member'}${S.rate < 1 ? ` (both at ${pct(S.rate)} speed, with your music)` : ''}. Look for moves, angles and timing you want to fix.`;
   status('ok', 'Your comparison video is ready', (S.outBlob.size / 1048576).toFixed(1) + ' MB. Watch it below, then download or submit it.');
   updateControls();
   $('result').scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });

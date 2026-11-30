@@ -50,6 +50,8 @@ python3 tests/check.py /tmp/out/<下载的文件>.mp4   # 导出视频：左右�
 python3 tools/build_artifact.py index.html /tmp/artifact/index.html   # 生成 Artifact 用的片段
 ```
 
+`tests/slow.js` 测慢速周（85%）：`node tests/slow.js 8765 <成员视频> <练习视频> <1:35> [输出.mp4]`（`BROWSER=webkit` 用 Safari 内核）。练习视频用 ffmpeg 做：`-filter_complex "[0:v]setpts=PTS/0.85[v];[0:a]atempo=0.85[a]"`（音调不变）或 `asetrate=<原采样率>*0.85,aresample=<原采样率>`（音调变低）。打印的 `memberAtKid0` 是“孩子视频 0:00 = 成员视频几秒”（正常速度的时间）。
+
 `tests/demux.js` 比较“自己拆音轨”和“浏览器整体解码”的时间差，要先准备 `tests/tmp/IMG_practice.MOV`、`tests/tmp/fancam_moov_end.mp4`（用 ffmpeg `-c copy` 从示例转出来）。
 
 需要 Node + Playwright（Chromium）、Python 3 + numpy + Pillow、ffmpeg。示例的正确答案：练习视频对 Member A / B / C 分别差 −5.5 / −3.5 / −0.5 秒。
