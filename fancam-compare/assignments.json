@@ -1,5 +1,6 @@
 {
   "note": "One entry per assignment. member.video is a path, a URL, or a Google Drive share link (or drive:<FILE_ID>). mirror: true flips it left-right when shown, so the coach can upload the original fancam. submitUrl = the Apps Script web app URL (ends in /exec). driveApiKey = the Google API key that reads Drive videos. weeks: submissions go to Drive folder <prefix><n>, a new one every Sunday; week 1 starts on firstSunday. defaultAssignment: the dance shown (no picker). kids: each kid's own video (their member's fancam with Laura's formation changes); the page asks \"Who are you?\" first and the original members are one tap away. slowWeeks: in these weeks the kids record with the music slowed down (0.85 = 85%) and the comparison video is at that speed too, with the kid's own sound.",
+  "page": 10,
   "submitUrl": "https://script.google.com/macros/s/AKfycbwMuveUoispxO7VC2U3hBn-mdtZw_ZshCbsnuraMPtbw_VInR36FUjXwEo-aOOLzKNR/exec",
   "driveApiKey": "AIzaSyCfg9c-_eppB5P2a_EJSkS4pTmW5jznlDs",
   "defaultAssignment": "a2o-lite-neon",

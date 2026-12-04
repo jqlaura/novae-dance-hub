@@ -805,6 +805,18 @@ function refreshSteps() {
 function scrollToStep(n) { $('step' + n).scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' }); }
 
 // ---------- 1. assignment ----------
+// Phones can keep showing an old copy of this page (WeChat's browser especially; user 2026-12-04: a kid
+// got 100% videos in a slow week from a page older than the 85% change). assignments.json is always
+// fetched fresh, so its "page" number tells an old page to load itself again under a new address.
+// Raise both numbers together when every kid must get the new page.
+const PAGE_VERSION = 10;
+function reloadIfOld() {
+  const want = +S.cfg.page || 0;
+  if (want <= PAGE_VERSION) return false;
+  const u = new URL(location.href);
+  if (u.searchParams.get('v') === String(want)) return false;          // already tried: don't loop
+  u.searchParams.set('v', want); location.replace(u.href); return true;
+}
 async function loadAssignments() {
   const sel = $('assignment');
   try {
@@ -814,6 +826,7 @@ async function loadAssignments() {
     sel.options[0].textContent = "Couldn't load assignments. Reload the page.";
     return;
   }
+  if (reloadIfOld()) return;
   for (const a of S.assignments) { const o = document.createElement('option'); o.value = a.id; o.textContent = a.title; sel.append(o); }
   const def = S.cfg.defaultAssignment || (S.assignments.find((a) => !a.demo) || {}).id;   // no picker: one dance at a time
   if (def) { sel.value = def; chooseAssignment(def, true); }
@@ -2148,7 +2161,7 @@ function startOver() {
   scrollToStep(2);
 }
 
-window.__dance = S; S._t = { align, decodeVideoAudio, decode, onsetEnvelope, toMono, openTracks, videoDecoderConfig, weekFolder, matchMusic, chromaMatch }; // for testing
+window.__dance = S; S._t = { align, decodeVideoAudio, decode, onsetEnvelope, toMono, openTracks, videoDecoderConfig, weekFolder, matchMusic, chromaMatch, slowFeatures }; // for testing
 try { $('kidName').value = localStorage.getItem('fancam.name') || ''; $('teamCode').value = localStorage.getItem('fancam.code') || ''; } catch (e) {}
 applyTransforms(); refreshSteps(); loadAssignments();
 })();
