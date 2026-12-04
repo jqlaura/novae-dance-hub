@@ -1198,11 +1198,23 @@ async function runAlign() {
   for (const [rate, low] of ways) feats.push(c ? await slowFeatures(c, rate, low) : { env: S.env.f, chr: S.chr.f });
   if (S.member !== m || S.env.p !== ep || S.partStart !== T) return;        // something changed meanwhile
   const notes = (x) => (x.ctop == null ? -1 : x.ctop);       // how well the notes fit at the best place
-  const better = (a, b) => (Math.max(notes(a), notes(b)) >= 0.2 ? notes(a) > notes(b) : a.score > b.score);
+  // Full speed wins only when its notes clearly fit better. Weak notes everywhere = keep the week's speed
+  // (user 2026-12-03: a kid who recorded at 85% kept getting a 100% video).
+  const better = (a, b) => {
+    const na = notes(a), nb = notes(b);
+    if ((a.rate === 1) !== (b.rate === 1)) {
+      const full = a.rate === 1 ? na : nb, slow = a.rate === 1 ? nb : na, fullWins = full >= 0.2 && full > 1.15 * slow;
+      return a.rate === 1 ? fullWins : !fullWins;
+    }
+    return Math.max(na, nb) >= 0.2 ? na > nb : a.score > b.score;
+  };
+  // Slowed, the typed time may be the song's time (1:35, what Laura says) or what a slowed player shows
+  // (1:52 = 1:35 ÷ 0.85): look near both.
+  const range = (rate) => (rate === 1 ? { lo: T - 15, hi: T + 8 } : { lo: Math.min(T - 15, (T - 15) / rate), hi: (T + 8) / rate });
   let r = null;
   ways.forEach(([rate, low], i) => {
     S.env.f = feats[i].env; S.chr.f = feats[i].chr;
-    const x = matchMusic({ lo: (T - 15) / rate, hi: (T + 8) / rate });
+    const x = matchMusic(range(rate));
     if (x) { x.rate = rate; x.low = low; x.feat = feats[i]; if (!r || better(x, r)) r = x; }
   });
   if (!r) r = { d: T / ws, rate: ws, ratio: 1, candidates: [T / ws], how: 'typed time', notes: '', feat: feats[0] };
