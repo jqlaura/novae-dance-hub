@@ -9,7 +9,7 @@ const fs = require('fs'), path = require('path');
   const page = await browser.newPage({ viewport: { width: 400, height: 860 } });
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   page.on('console', (m) => { if (m.type() === 'error') console.log('[console]', m.text()); });
-  const slowWeeks = {}; for (let i = 1; i < 100; i++) slowWeeks['HW' + i] = 0.85;
+  const slowWeeks = {}; for (let i = 1; i < 100; i++) slowWeeks['HW' + i] = +(process.env.SPEED || 0.85);   // SPEED=0.9 for a 90% week
   await page.route('**/assignments.json*', async (route) => {
     const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'assignments.json'), 'utf8'));
     cfg.assignments.push({ id: 'slowtest', title: 'Slow test', demo: true, slowWeeks, members: [{ name: 'Test', video: '__media/member.mp4', mirror: true }] });
